@@ -1,77 +1,19 @@
 import os
 from math import isclose
+from pathlib import Path
 
 import mlflow
 from mlflow.models import infer_signature
-from hotel_models import BookingFeatureEngineer
-
-from pathlib import Path
-
-import pandas as pd
 from prefect import flow, task
 from sklearn.metrics import roc_auc_score
 
-from hotel_models import cancellation_probability, fit_ensemble
+import hotel_data
+from hotel_models import BookingFeatureEngineer, cancellation_probability, fit_ensemble
 
-# Locate the raw booking data relative to this script.
 DATA_PATH = Path(__file__).resolve().parent / "data" / "raw" / "hotel_bookings.csv"
-
-
-@task
-def load_bookings(path: Path) -> pd.DataFrame:
-    bookings = pd.read_csv(path)
-    if "is_canceled" not in bookings.columns:
-        raise ValueError("Missing target column: is_canceled")
-    return bookings
-
-
-@task
-def validate_target(bookings: pd.DataFrame) -> None:
-    target = bookings["is_canceled"]
-    missing_count = int(target.isna().sum())
-    observed_values = target.dropna().unique().tolist()
-
-    # Report the labels before checking whether they are valid for training.
-    print(f"Missing labels: {missing_count:,}")
-    print(f"Observed label values: {observed_values}")
-
-    if target.empty:
-        raise ValueError("The booking dataset contains no rows.")
-    if missing_count > 0:
-        raise ValueError("Some bookings are missing the cancellation label.")
-    if not target.isin([0, 1]).all():
-        raise ValueError("Expected is_canceled to contain only 0 and 1.")
-
-    # A value of 1 means the booking was canceled.
-    print(f"Cancellation rate: {target.eq(1).mean():.2%}")
-
-
-@task
-def prepare_bookings(bookings: pd.DataFrame):
-    # Apply the same cleaning rules as the original notebook.
-    data = bookings.drop_duplicates().copy()
-    guests = data["adults"] + data["children"].fillna(0) + data["babies"]
-    data = data.loc[(guests > 0) & ~(data["adr"] < 0)].copy()
-
-    # Build arrival dates from the English month names in the CSV.
-    months = (
-        "January February March April May June July August "
-        "September October November December"
-    ).split()
-    data["_arrival_date"] = pd.to_datetime({
-        "year": data["arrival_date_year"],
-        "month": data["arrival_date_month"].map(dict(zip(months, range(1, 13)))),
-        "day": data["arrival_date_day_of_month"],
-    })
-    data = data.sort_values("_arrival_date", kind="stable").set_index("_arrival_date")
-
-    # Keep the original cutoffs and preserve the order of same-day bookings.
-    train = data.loc[:"2017-01-05"].reset_index(drop=True)
-    valid = data.loc["2017-01-06":"2017-05-04"].reset_index(drop=True)
-    test = data.loc["2017-05-05":].reset_index(drop=True)
-    return train, valid, test
-
-
+load_bookings = task(hotel_data.load_bookings)
+validate_target = task(hotel_data.validate_target)
+prepare_bookings = task(hotel_data.prepare_bookings)
 train_ensemble = task(fit_ensemble, name="train-hotel-ensemble", persist_result=False)
 
 
@@ -102,6 +44,13 @@ def hotel_training_flow():
         ]
         inputs = test.drop(columns=excluded)
         sample = inputs.iloc[:1]
+
+        # Compare the frozen members on the same held-out bookings.
+        for name, member in (("extra-trees-v2", tree), ("mlp-v0", mlp)):
+            with mlflow.start_run(run_name=name, nested=True):
+                mlflow.log_params(member.named_steps["model"].get_params(deep=False))
+                member_probabilities = member.predict_proba(inputs)[:, 1]
+                mlflow.log_metric("test_roc_auc", roc_auc_score(test["is_canceled"], member_probabilities))
 
         def predict_booking(model_input):
             return cancellation_probability(tree, mlp, model_input)

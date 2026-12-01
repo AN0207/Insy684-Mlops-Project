@@ -1,5 +1,31 @@
 # insy684-mlops-project
 
+## Hotel model training
+
+From the repository root, run `docker compose -f compose.training.yml up -d --build`.
+This starts MLflow and runs the Prefect training flow on the checked-in hotel bookings.
+Use `docker compose -f compose.training.yml logs -f training` to see the registered
+model version, the sample cancellation probability (12.6%) and the test ROC AUC (0.8040).
+Open [local MLflow](http://127.0.0.1:5000), select **Hotel-Cancellation-Prediction**,
+and expand the ensemble run to compare Extra Trees V2 and MLP V0.
+If port 5000 is occupied, set `$env:HOTEL_MLFLOW_PORT = "5001"` in PowerShell before
+starting Compose, then use port 5001 in the browser.
+
+To load the hotel model from another container on this Compose network, set
+`MLFLOW_TRACKING_URI=http://mlflow:5000` and use the printed model URI
+(`models:/hotel-cancellation/<version>`). The registered model accepts raw booking
+fields and returns a cancellation probability. The reference booking and
+its expected output are in the [training notebook](notebooks/hotel_cancellation_prediction_MLflow.ipynb).
+Stop the training stack with `docker compose -f compose.training.yml down`.
+The named volume keeps the experiment records and model artifacts.
+
+For local unit tests, install the dependencies with `python -m pip install -r requirements-model.txt`
+and run `python -m unittest discover -s tests -v`. CI also trains the ensemble in Docker
+and verifies a prediction after reloading the registered version. Merges to `main`
+publish the training and model API runtime images to `ghcr.io/loganjiangca/insy684-mlops-project/`
+under the names `training` and `model-api`. Each image is published after its unit and
+integration checks pass and receives the commit SHA and `latest` tags.
+
 ## Model API (Dario)
 
 Loads the registered digits model, serves `POST /predict`, saves predictions to
