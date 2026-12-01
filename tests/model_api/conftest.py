@@ -28,14 +28,16 @@ def registered_model(tmp_path_factory):
 @pytest.fixture
 def api(database_url, registered_model):
     tracking_uri, sample = registered_model
-    app = create_app(Settings(database_url, tracking_uri))
+    app = create_app(
+        Settings(database_url, tracking_uri, model_version=sample["model_version"])
+    )
     with TestClient(app) as client:
         yield client, app, sample
         with app.state.engine.begin() as connection:
-            connection.execute(text("DELETE FROM prediction_logs"))
+            connection.execute(text("DELETE FROM hotel_prediction_logs"))
 
 
 @pytest.fixture(scope="session")
 def live_sample():
-    directory = Path(os.environ.get("FIXTURE_DIR", "/mlflow"))
+    directory = Path(os.environ.get("FIXTURE_DIR", "/fixture"))
     return json.loads((directory / "sample.json").read_text())

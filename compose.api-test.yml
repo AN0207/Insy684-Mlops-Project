@@ -11,6 +11,20 @@ services:
       timeout: 3s
       retries: 30
 
+  mlflow:
+    build:
+      context: .
+      dockerfile: model_api/Dockerfile
+      target: runtime
+    command: [mlflow, server, --host, "0.0.0.0", --port, "5000", --backend-store-uri, "sqlite:////mlflow/mlflow.db", --artifacts-destination, /mlflow/artifacts, --allowed-hosts, "mlflow:5000,localhost:*,127.0.0.1:*", --workers, "1"]
+    volumes:
+      - hotel-api-registry:/mlflow
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://localhost:5000/health', timeout=3).close()"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
   model-fixture:
     build:
       context: .
@@ -18,9 +32,13 @@ services:
       target: test
     command: [python, tests/model_api/register_model.py]
     environment:
-      FIXTURE_DIR: /mlflow
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      FIXTURE_DIR: /fixture
     volumes:
-      - fixture-model:/mlflow
+      - hotel-api-fixture:/fixture
+    depends_on:
+      mlflow:
+        condition: service_healthy
 
   api:
     build:
@@ -29,11 +47,10 @@ services:
       target: runtime
     environment:
       DATABASE_URL: postgresql+psycopg://mlops:${POSTGRES_PASSWORD}@postgres:5432/mlops
-      MLFLOW_TRACKING_URI: sqlite:////mlflow/mlflow.db
-      MODEL_NAME: digits-decision-tree
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MODEL_NAME: hotel-cancellation
       MODEL_VERSION: "1"
-    volumes:
-      - fixture-model:/mlflow
+      CORS_ORIGINS: http://localhost:8080
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -42,7 +59,7 @@ services:
       model-fixture:
         condition: service_completed_successfully
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://localhost:8000/health', timeout=3).close()"]
       interval: 3s
       timeout: 5s
       start_period: 30s
@@ -57,13 +74,14 @@ services:
     environment:
       TEST_DATABASE_URL: postgresql+psycopg://mlops:${POSTGRES_PASSWORD}@postgres:5432/mlops
       API_URL: http://api:8000
-      FIXTURE_DIR: /mlflow
+      FIXTURE_DIR: /fixture
     volumes:
-      - fixture-model:/mlflow:ro
+      - hotel-api-fixture:/fixture:ro
     command: [python, -m, pytest, tests/model_api/test_container.py, -v]
     depends_on:
       api:
         condition: service_healthy
 
 volumes:
-  fixture-model:
+  hotel-api-registry:
+  hotel-api-fixture:

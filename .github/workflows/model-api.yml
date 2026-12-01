@@ -32,7 +32,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-api*.txt
+          cache-dependency-path: |
+            requirements-api*.txt
+            requirements-model.txt
       - run: python -m pip install -r requirements-api-test.txt
       - run: python -m pytest tests/model_api/test_api.py -v
 
@@ -43,8 +45,8 @@ jobs:
       POSTGRES_PASSWORD: disposable-ci-password
     steps:
       - uses: actions/checkout@v6
-      - name: Start API container with registered fixture and PostgreSQL
-        run: docker compose -p api-check -f compose.api-test.yml up -d --build --wait --wait-timeout 240 api
+      - name: Start API container with registered hotel model and PostgreSQL
+        run: docker compose -p api-check -f compose.api-test.yml up -d --build --wait --wait-timeout 900 api
       - name: Call the API container and check database and metrics
         run: docker compose -p api-check -f compose.api-test.yml run --build --rm tests
       - name: Show container logs on failure
