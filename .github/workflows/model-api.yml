@@ -53,3 +53,14 @@ jobs:
       - name: Remove disposable resources
         if: always()
         run: docker compose -p api-check -f compose.api-test.yml down -v --remove-orphans
+
+  publish-api:
+    needs: [api-tests, container-integration]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      image: model-api
+      dockerfile: model_api/Dockerfile

@@ -1,0 +1,3 @@
+-r requirements-model.txt
+mlflow==3.18.0
+prefect>=3,<4
