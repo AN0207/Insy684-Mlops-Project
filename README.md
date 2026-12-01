@@ -11,7 +11,18 @@ A hotel employee enters a booking and sees its probability of cancellation. The 
 | API foundation · Dario | The check-in FastAPI service accepts 64 digit pixels. It already has PostgreSQL prediction logs, request IDs, health checks, Prometheus metrics, a runtime Dockerfile and a container integration test. | Adapt the request, model loader and database record to hotel bookings. [Current API](model_api/app.py) · [Current storage](model_api/storage.py) · [Digits demo instructions](docs/model-api.md) |
 | Web, full-stack Compose and monitoring · Antonin and Asad | The frontend and simulator task branches exist. The Compose files on `main` currently cover hotel training and the API test environment. | Deliver the hotel form, default full-stack Compose file, simulator, monitoring configuration, alert and two screenshots. |
 
-**Team sequence:** reproduce the sample locally → connect the hotel API → demonstrate the form and drift alert.
+## Team deliverables in integration order
+
+| Who | What to do | How to show it works |
+| --- | --- | --- |
+| **Logan Jiang** · Training and CI/CD | The Prefect training flow, MLflow experiments and registered hotel model are ready. Give Dario the model version and sample booking. Add the frontend image to the existing GitHub Actions workflow once Antonin’s Dockerfile is ready. | Reload the model and score the sample. PR checks run lint and tests. After a merge to `main`, Actions publishes the project images to GitHub Container Registry. |
+| **Dario Guo** · Prediction API and database | Adapt the existing API on `feature/model-api`. Accept a hotel booking at `POST /predict`, call Logan’s registered model, and save the booking inputs and prediction in PostgreSQL. Keep the existing `/metrics` endpoint for Asad. | Send the sample booking to the API, get a cancellation probability back, and find that prediction in the database. Share the working request and response with Antonin and Asad. |
+| **Antonin Laferrière-Mailfait** · Web page and Docker Compose | On `feature/prediction-frontend`, build one editable booking form in its own container. It can start with the sample values. Call Dario’s API and show the probability as a percentage. Bring all services together in `docker-compose.yml`. | `docker compose up` starts the full project. Submit the sample in the browser to see **12.6%**. An invalid entry shows a helpful message. `docker compose down` stops the services. |
+| **Asad Nadeem** · Traffic and monitoring | On `feature/traffic-simulator`, write one script that sends unseen bookings to the API. Start with a typical batch, then change the mix to simulate drift. Use Evidently to measure input drift and model performance against known outcomes. Save both in PostgreSQL. Use Prometheus to collect API metrics. | One Grafana dashboard shows request rate, latency, errors, drift and model performance. Turn on drift and show an alert. Commit the dashboard as code and add two screenshots to this README, one during normal traffic and one showing the drift alert. |
+
+**In plain English.** Imagine a hotel employee checking one reservation. Logan supplies the trained model. The employee edits the reservation on Antonin’s page and clicks **Predict**. Dario’s API asks the model for a score, saves the result and sends it back. For our sample, the employee sees **12.6% chance of cancellation**. Asad then sends a batch of bookings, changes the mix, and shows when the dashboard raises an alert.
+
+**Where to start.** Dario can [run the registered model](#run-the-hotel-model-today) now. Antonin and Asad can use the [same example booking](#shared-booking-for-the-api-form-and-simulator) to prepare the form and traffic script while Dario connects the API.
 
 ## Run the hotel model today
 
@@ -45,7 +56,7 @@ Use this JSON as the **proposed hotel request body** for `POST /predict`. Dario 
 }
 ```
 
-**Hotel response to implement:** return `request_id`, `model_version`, numeric `cancellation_probability` and Boolean `flag_for_follow_up`. For this booking, expect a probability close to **0.12636270** and `false`. The API applies `probability > 0.45` before rounding. The frontend formats the probability as a percentage.
+**Hotel response.** Return the numeric `cancellation_probability` and Boolean `flag_for_follow_up` to the form. The existing `request_id` can help Asad match a prediction with its known outcome. The API can also include `model_version` for reference. For this booking, expect a probability close to **0.12636270** and `false`. The API applies `probability > 0.45` before rounding. The frontend formats the probability as a percentage.
 
 **Using Logan's model in the API.** On the shared Compose network, set `MLFLOW_TRACKING_URI=http://mlflow:5000`, `MODEL_NAME=hotel-cancellation` and `MODEL_VERSION` to the printed version in that registry. From the host, use `http://127.0.0.1:5000` or the configured host port instead. Load the pyfunc once at API startup. For each request, pass its 22 named fields as one row. The fitted model handles feature engineering and both classifiers.
 
@@ -63,17 +74,6 @@ model = mlflow.pyfunc.load_model(f"models:/hotel-cancellation/{os.environ['MODEL
 frame = pd.DataFrame([booking]).astype(dict.fromkeys(["children", "agent", "company", "adr"], "float64"))
 probability = float(model.predict(frame)[0])
 ```
-
-## Team deliverables in integration order
-
-| Owner | Build or reuse | Done when |
-| --- | --- | --- |
-| **Logan Jiang — training, MLflow and CI/CD** | Have a teammate verify pull access to both images using a published commit tag. Help Dario reproduce the sample from the same registry. Connect Antonin's frontend runtime image to the publisher when its Dockerfile lands. | Another teammate can reload the hotel model from the local registry. The training and API jobs finish successfully on `main` and both images can be pulled by commit tag. Check the frontend image the same way once added. [Merged training and publishing work](https://github.com/LoganJiangCa/Insy684-Mlops-Project/pull/9) |
-| **Dario Guo — hotel API and PostgreSQL** · `feature/model-api` | Replace the pixel validator and sklearn digits loader with the booking schema and pyfunc call above. Keep `/health`, `/metrics` and request IDs. Store named booking inputs, numeric probability, model version and timestamp in PostgreSQL. Update the environment example, API docs and container test for hotels. Share one working request and response with Antonin and Asad. | A real HTTP call with the sample returns **12.6%** and the matching record can be found by `request_id`. An invalid booking gets a clear validation error. The integration test checks both the response and the saved row. |
-| **Antonin Laferrière-Mailfait — frontend and Docker Compose** · `feature/prediction-frontend` | Build one page with **Load example** and **Predict**. Prefill the 22 fields so staff can edit a few and submit. Call Dario's endpoint, display the percentage and handle a validation error. Add a frontend runtime Dockerfile and the default `docker-compose.yml`. Reuse the training/MLflow services and volume, API and database, then add Asad's services. | From a clean checkout, `docker compose up` starts the full stack locally. The API waits for a registered hotel model. The browser displays **12.6%** after a real request. Document the frontend and Grafana URLs and verify `docker compose down` stops the stack. |
-| **Asad Nadeem — simulated traffic, monitoring and alerts** · `feature/traffic-simulator` | Use held-out bookings from the test split. Send ordinary held-out rows for normal traffic. For drift, sample more real long-lead bookings so their actual outcomes stay valid. Send the same 22 inputs to Dario's API and join known `is_canceled` labels to predictions by request ID for evaluation. Compare the input distribution with a reference from the development data. | Evidently writes input drift and a labeled performance metric (e.g. Brier score) to PostgreSQL. Prometheus scrapes `api:8000/metrics`. One provisioned Grafana dashboard shows request rate, latency, errors, drift and performance. Switching to drift traffic visibly fires one alert. Commit the dashboard and alert config; add **normal** and **drift + alert** screenshots to this README with the exact simulator commands. |
-
-Dario's first working hotel response unblocks the final integration. Antonin can build the form and Asad can prepare the two traffic samples in parallel using the JSON above. Refresh an existing task branch from current `main` before building on the hotel model.
 
 ## Architecture for the final local demo
 
