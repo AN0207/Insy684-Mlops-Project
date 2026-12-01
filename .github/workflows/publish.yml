@@ -37,5 +37,17 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag "$image:$GITHUB_SHA" --tag "$image:latest" .
-          docker push "$image:$GITHUB_SHA"
-          docker push "$image:latest"
+          push_tag() {
+            local tag="$1" delay
+            for delay in 15 45; do
+              if docker push "$tag"; then
+                return 0
+              fi
+              echo "::warning::Push failed for $tag. Retrying in $delay seconds."
+              sleep "$delay"
+            done
+            docker push "$tag"
+          }
+
+          push_tag "$image:$GITHUB_SHA"
+          push_tag "$image:latest"
