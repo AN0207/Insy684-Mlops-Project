@@ -13,12 +13,12 @@ def test_running_api_container(live_sample, database_url):
         response = client.post("/predict", json=live_sample["booking"])
         assert response.status_code == 200
         body = response.json()
-        assert body["cancellation_probability"] == pytest.approx(0.12636270, abs=1e-6)
         assert body["cancellation_probability"] == pytest.approx(
-            live_sample["expected_probability"]
+            live_sample["expected_probability"], abs=1e-8
         )
         assert body["flag_for_follow_up"] is False
         assert body["model_version"] == live_sample["model_version"]
+        print("API response:", body)
         assert client.post("/predict", json={}).status_code == 422
         metrics = client.get("/metrics").text
         assert 'path="/predict",status="200"' in metrics
@@ -39,6 +39,7 @@ def test_running_api_container(live_sample, database_url):
             assert row.flag_for_follow_up is False
             assert row.true_label is None
             assert row.model_version == live_sample["model_version"]
+            print("Saved prediction:", dict(row._mapping))
             connection.execute(
                 text(
                     "UPDATE hotel_prediction_logs SET true_label = :label WHERE request_id = :request_id"

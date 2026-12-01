@@ -77,7 +77,7 @@ services:
       FIXTURE_DIR: /fixture
     volumes:
       - hotel-api-fixture:/fixture:ro
-    command: [python, -m, pytest, tests/model_api/test_container.py, -v]
+    command: [python, -m, pytest, tests/model_api/test_container.py, -v, -s]
     depends_on:
       api:
         condition: service_healthy

@@ -45,6 +45,8 @@ The response has this shape. The request ID changes on each call and the model v
 }
 ```
 
+The shared 12.6% result is from the Linux CI model. Retraining on another platform can give a slightly different probability; the API must match the exact registered version it loads.
+
 Check the saved row:
 
 ```sh
