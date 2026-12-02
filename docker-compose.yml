@@ -1,0 +1,112 @@
+# Core end-to-end demo; Asad's monitoring services will join this network.
+services:
+  mlflow:
+    image: insy684-hotel-training:local
+    build:
+      context: .
+      dockerfile: training/Dockerfile
+    command:
+      - mlflow
+      - server
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+      - --backend-store-uri
+      - sqlite:////mlflow/mlflow.db
+      - --artifacts-destination
+      - /mlflow/artifacts
+      - --allowed-hosts
+      - "mlflow:5000,localhost:*,127.0.0.1:*"
+      - --workers
+      - "1"
+    ports:
+      - "127.0.0.1:${HOTEL_MLFLOW_PORT:-5000}:5000"
+    volumes:
+      - hotel-mlflow-data:/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5000/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  training:
+    image: insy684-hotel-training:local
+    pull_policy: never
+    command: ["python", "/integration/train_and_handoff.py"]
+    volumes:
+      - ./integration/train_and_handoff.py:/integration/train_and_handoff.py:ro
+      - model-handoff:/handoff
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+    depends_on:
+      mlflow:
+        condition: service_healthy
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mlops}
+      POSTGRES_DB: ${POSTGRES_DB:-mlops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - hotel-api-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: .
+      dockerfile: model_api/Dockerfile
+      target: runtime
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MODEL_NAME: ${MODEL_NAME:-hotel-cancellation}
+      MODEL_VERSION: auto
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        export MODEL_VERSION=$$(cat /handoff/model-version)
+        exec uvicorn model_api.app:create_app --factory --host 0.0.0.0 --port 8000
+    volumes:
+      - model-handoff:/handoff:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+      training:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://localhost:8000/health', timeout=3).close()"]
+      interval: 3s
+      timeout: 5s
+      start_period: 30s
+      retries: 40
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  hotel-mlflow-data:
+  hotel-api-postgres:
+  model-handoff:
