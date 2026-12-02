@@ -1,13 +1,15 @@
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Annotated
-from uuid import uuid4
+from datetime import date
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
 
 import mlflow
-import mlflow.sklearn
 import numpy as np
+import pandas as pd
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import (
@@ -17,7 +19,7 @@ from prometheus_client import (
     Histogram,
     generate_latest,
 )
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -25,32 +27,88 @@ from sqlalchemy.orm import Session
 
 from model_api.storage import Base, PredictionLog
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class Settings:
     database_url: str
     tracking_uri: str
-    model_name: str = "digits-decision-tree"
-    model_version: str = "1"
+    model_version: str
+    model_name: str = "hotel-cancellation"
     cors_origins: tuple[str, ...] = ()
 
 
-Pixel = Annotated[StrictFloat | StrictInt, Field(allow_inf_nan=False)]
+Count = Annotated[int, Field(ge=0)]
+Number = Annotated[float, Field(ge=0)]
+Category = Annotated[str, Field(min_length=1, max_length=100)]
+Month = Literal[
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
 
 
 class PredictionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    features: list[Pixel] = Field(min_length=64, max_length=64)
-    true_label: Annotated[StrictInt, Field(ge=0, le=9)] | None = None
+    model_config = ConfigDict(
+        extra="forbid", strict=True, allow_inf_nan=False, str_strip_whitespace=True
+    )
+    hotel: Literal["Resort Hotel", "City Hotel"]
+    lead_time: Count
+    arrival_date_year: Annotated[int, Field(ge=1, le=9999)]
+    arrival_date_month: Month
+    arrival_date_day_of_month: Annotated[int, Field(ge=1, le=31)]
+    stays_in_weekend_nights: Count
+    stays_in_week_nights: Count
+    adults: Count
+    children: Annotated[Number, Field(multiple_of=1)] | None
+    babies: Count
+    meal: Category
+    country: Category | None
+    market_segment: Category
+    is_repeated_guest: Annotated[int, Field(ge=0, le=1)]
+    previous_cancellations: Count
+    previous_bookings_not_canceled: Count
+    reserved_room_type: Category
+    deposit_type: Category
+    agent: Annotated[Number, Field(multiple_of=1)] | None
+    company: Annotated[Number, Field(multiple_of=1)] | None
+    customer_type: Category
+    adr: Number
+
+    @model_validator(mode="after")
+    def validate_booking(self):
+        month = Month.__args__.index(self.arrival_date_month) + 1
+        date(self.arrival_date_year, month, self.arrival_date_day_of_month)
+        if self.adults + (self.children or 0) + self.babies == 0:
+            raise ValueError("A booking must have at least one guest.")
+        return self
+
+
+class PredictionResponse(BaseModel):
+    request_id: UUID
+    cancellation_probability: float
+    flag_for_follow_up: bool
+    model_name: str
+    model_version: str
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = Settings(
             database_url=os.environ["DATABASE_URL"],
-            tracking_uri=os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"),
-            model_name=os.getenv("MODEL_NAME", "digits-decision-tree"),
-            model_version=os.getenv("MODEL_VERSION", "1"),
+            tracking_uri=os.environ["MLFLOW_TRACKING_URI"],
+            model_name=os.getenv("MODEL_NAME", "hotel-cancellation"),
+            model_version=os.environ["MODEL_VERSION"],
             cors_origins=tuple(
                 origin.strip()
                 for origin in os.getenv("CORS_ORIGINS", "").split(",")
@@ -61,7 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if database_url.get_backend_name() != "postgresql":
         raise ValueError("DATABASE_URL must use PostgreSQL.")
     database_url = database_url.set(drivername="postgresql+psycopg")
-    if not settings.model_version.isdecimal():
+    if not settings.model_version.isdecimal() or int(settings.model_version) < 1:
         raise ValueError("MODEL_VERSION must be a numeric registered version.")
 
     @asynccontextmanager
@@ -72,9 +130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             mlflow.set_tracking_uri(settings.tracking_uri)
             model_uri = f"models:/{settings.model_name}/{settings.model_version}"
-            model = mlflow.sklearn.load_model(model_uri)
-            if getattr(model, "n_features_in_", None) != 64:
-                raise ValueError("The registered model must accept 64 digits features.")
+            model = mlflow.pyfunc.load_model(model_uri)
             Base.metadata.create_all(engine)
             app.state.engine = engine
             app.state.model = model
@@ -82,7 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    app = FastAPI(title="Digits prediction API", lifespan=lifespan)
+    app = FastAPI(title="Hotel cancellation prediction API", lifespan=lifespan)
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -149,38 +205,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             generate_latest(registry), headers={"Content-Type": CONTENT_TYPE_LATEST}
         )
 
-    @app.post("/predict")
+    @app.post("/predict", response_model=PredictionResponse)
     def predict(payload: PredictionRequest):
+        booking = payload.model_dump()
         started = time.perf_counter()
         try:
-            output = np.asarray(app.state.model.predict([payload.features]))
-            if output.shape != (1,) or output[0] not in range(10):
-                raise ValueError("Invalid digits prediction.")
-            prediction = int(output[0])
-        except (ValueError, TypeError, RuntimeError):
+            frame = pd.DataFrame([booking]).astype(
+                dict.fromkeys(["children", "agent", "company", "adr"], "float64")
+            )
+            output = np.asarray(app.state.model.predict(frame))
+            if output.shape != (1,):
+                raise ValueError("Expected one cancellation probability.")
+            probability = float(output[0])
+            if not np.isfinite(probability) or not 0 <= probability <= 1:
+                raise ValueError("Invalid cancellation probability.")
+        except Exception:
+            logger.exception("Model inference failed")
             raise HTTPException(500, "Model inference failed.") from None
         inference_ms = (time.perf_counter() - started) * 1000
+        flag = probability > 0.45
         request_id = uuid4()
         try:
             with Session(app.state.engine) as session, session.begin():
                 session.add(
                     PredictionLog(
                         request_id=request_id,
-                        features=[float(value) for value in payload.features],
-                        prediction=prediction,
-                        true_label=payload.true_label,
+                        booking=booking,
+                        cancellation_probability=probability,
+                        flag_for_follow_up=flag,
                         model_name=settings.model_name,
                         model_version=settings.model_version,
                         inference_ms=inference_ms,
                     )
                 )
         except SQLAlchemyError:
+            logger.exception("Prediction could not be saved")
             raise HTTPException(
                 503, "Prediction could not be saved. Please retry."
             ) from None
         return {
             "request_id": str(request_id),
-            "prediction": prediction,
+            "cancellation_probability": probability,
+            "flag_for_follow_up": flag,
             "model_name": settings.model_name,
             "model_version": settings.model_version,
         }

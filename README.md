@@ -11,20 +11,20 @@ A hotel employee enters a booking and sees its probability of cancellation. The 
 
 ## Team deliverables in integration order
 
-These are the assignments for the remaining hotel work. The hotel prediction API, booking form, full-stack Compose file, traffic simulator and monitoring dashboard are pending on `main`.
+The hotel API accepts the shared booking, loads the registered model, stores predictions in PostgreSQL and exposes request metrics. The booking form, full-stack Compose file, traffic simulator and monitoring dashboard remain for integration.
 
-The earlier digit-recognition demo provides a FastAPI service, PostgreSQL prediction logging, a metrics endpoint and a container test that can be reused for the hotel API. [Demo API](model_api/app.py) · [Database code](model_api/storage.py) · [Demo instructions](docs/model-api.md)
+The hotel API reuses the earlier FastAPI service and metrics. [API code](model_api/app.py) · [Database code](model_api/storage.py) · [Run the API and check its saved prediction](docs/model-api.md)
 
 | Assigned to | Next task | How to show it works |
 | --- | --- | --- |
 | **Logan Jiang** · Training and CI/CD | The Prefect training flow, MLflow experiments and registered hotel model are ready. Give Dario the model version and sample booking. Add the frontend image to the existing GitHub Actions workflow once Antonin’s Dockerfile is ready. | Reload the model and score the sample. PR checks run lint and tests. After a merge to `main`, Actions publishes the project images to GitHub Container Registry. |
-| **Dario Guo** · Prediction API and database | Adapt the existing API on `feature/model-api`. Accept a hotel booking at `POST /predict`, call Logan’s registered model, and save the booking inputs and prediction in PostgreSQL. Keep the existing `/metrics` endpoint for Asad. | Send the sample booking to the API, get a cancellation probability back, and find that prediction in the database. Share the working request and response with Antonin and Asad. |
+| **Dario Guo** · Prediction API and database | Implemented on `feature/model-api`: `POST /predict` accepts the 22 booking fields, calls the registered hotel pyfunc and saves the result in `hotel_prediction_logs`. `/metrics` retains the existing metric names. [Request, response and database handoff](docs/model-api.md). | Send the sample booking to the API, get a cancellation probability back, and find that prediction in the database. Share the working request and response with Antonin and Asad. |
 | **Antonin Laferrière-Mailfait** · Web page and Docker Compose | On `feature/prediction-frontend`, build one editable booking form in its own container. It can start with the sample values. Call Dario’s API and show the probability as a percentage. Bring all services together in `docker-compose.yml`. | `docker compose up` starts the full project. Submit the sample in the browser to see **12.6%**. An invalid entry shows a helpful message. `docker compose down` stops the services. |
 | **Asad Nadeem** · Traffic and monitoring | On `feature/traffic-simulator`, write one script that sends unseen bookings to the API. Start with a typical batch, then change the mix to simulate drift. Use Evidently to measure input drift and model performance against known outcomes. Save both in PostgreSQL. Use Prometheus to collect API metrics. | One Grafana dashboard shows request rate, latency, errors, drift and model performance. Turn on drift and show an alert. Commit the dashboard as code and add two screenshots to this README, one during normal traffic and one showing the drift alert. |
 
 **How the final demo will work.** Imagine a hotel employee checking one reservation. Logan supplies the trained model. The employee edits the reservation on Antonin’s page and clicks **Predict**. Dario’s API asks the model for a score, saves the result and sends it back. For our sample, the employee sees **12.6% chance of cancellation**. Asad then sends a batch of bookings, changes the mix, and shows when the dashboard raises an alert.
 
-**Where to start.** Dario can [run the registered model](#run-the-hotel-model-today) now. Antonin and Asad can use the [same example booking](#shared-booking-for-the-api-form-and-simulator) to prepare the form and traffic script while Dario connects the API.
+**Where to start.** Follow the [API instructions](docs/model-api.md) to run the registered model, send the sample and check its database row. Antonin and Asad can use the documented request/response, `hotel_prediction_logs` table and unchanged metrics to connect their parts.
 
 ## Run the hotel model today
 
@@ -43,7 +43,7 @@ To run unit tests locally, install `python -m pip install -r requirements-model.
 
 ## Shared booking for the API, form and simulator
 
-Use this JSON as the **proposed hotel request body** for `POST /predict`. Dario will implement it in the hotel API. Keep `agent` and `company` present when null.
+Use this JSON as the request body for `POST /predict`; the same request is saved in [examples/booking.json](examples/booking.json). Keep `agent` and `company` present when null.
 
 ```json
 {
