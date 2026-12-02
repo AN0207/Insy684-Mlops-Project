@@ -1,0 +1,46 @@
+name: Prediction frontend
+on:
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - 'docker-compose.yml'
+      - 'integration/**'
+      - 'examples/booking.json'
+      - '.github/workflows/prediction-frontend.yml'
+  push:
+    branches: [feature/prediction-frontend, main]
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test frontend/booking.test.js
+      - run: node --check frontend/app.js
+      - run: docker build -f frontend/Dockerfile .
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      POSTGRES_PASSWORD: disposable-ci-password
+      DATABASE_URL: postgresql+psycopg://mlops:disposable-ci-password@postgres:5432/mlops
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker compose config --quiet
+      - run: docker compose up -d --build --wait --wait-timeout 1500 frontend
+      - name: Verify frontend proxy and model response
+        run: |
+          curl --fail http://localhost:8080/
+          curl --fail http://localhost:8080/health
+          curl --fail -H 'Content-Type: application/json' --data-binary @examples/booking.json http://localhost:8080/predict > result.json
+          python -c 'import json; r=json.load(open("result.json")); assert round(r["cancellation_probability"]*100,1)==12.6, r; assert r["flag_for_follow_up"] is False, r; print(r)'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' http://localhost:8080/predict)" = 422
+          docker compose exec -T postgres psql -U mlops -d mlops -c 'SELECT request_id, cancellation_probability, flag_for_follow_up FROM hotel_prediction_logs;'
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down -v
