@@ -126,3 +126,4 @@ groups:
           summary: "{{ printf \"%.1f\" $$values.A.Value }}% of prediction requests are failing"
           description: Share of POST /predict responses with status 400 or above, from Prometheus.
           __dashboardUid__: hotel-monitoring
+          __panelId__: "15"
