@@ -1,4 +1,4 @@
-# Core end-to-end demo; Asad's monitoring services will join this network.
+# Full end-to-end demo: training, API, database, web page and monitoring.
 services:
   mlflow:
     image: insy684-hotel-training:local
@@ -106,7 +106,94 @@ services:
       timeout: 3s
       retries: 12
 
+  # Traffic and monitoring (Asad). See docs/monitoring.md.
+  traffic-simulator:
+    image: insy684-hotel-monitoring:local
+    build:
+      context: .
+      dockerfile: monitoring/Dockerfile
+    command: ["python", "-m", "monitoring.traffic"]
+    environment:
+      API_URL: http://api:8000
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      TRAFFIC_MODE: ${TRAFFIC_MODE:-normal}
+      REQUESTS_PER_SECOND: ${REQUESTS_PER_SECOND:-5}
+      INVALID_RATE: ${INVALID_RATE:-0.02}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  drift-monitor:
+    image: insy684-hotel-monitoring:local
+    pull_policy: never
+    command: ["python", "-m", "monitoring.drift_monitor"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-15}
+      WINDOW_SIZE: ${WINDOW_SIZE:-500}
+    depends_on:
+      api:
+        condition: service_healthy
+      traffic-simulator:
+        condition: service_started
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - hotel-prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  grafana:
+    image: grafana/grafana:12.0.0
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mlops}
+      POSTGRES_DB: ${POSTGRES_DB:-mlops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_DEFAULT_THEME: dark
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/hotel-monitoring.json
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - hotel-grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
 volumes:
   hotel-mlflow-data:
   hotel-api-postgres:
   model-handoff:
+  hotel-prometheus-data:
+  hotel-grafana-data:

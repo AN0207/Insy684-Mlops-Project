@@ -1,0 +1,128 @@
+# Grafana alert rules for the hotel model. Evaluated every 10 seconds.
+# Results older than 5 minutes are ignored, so a stopped monitor never keeps an alert firing.
+# "$$" escapes a literal "$" because Grafana expands environment variables in provisioning files.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: hotel-model-monitoring
+    folder: Hotel alerts
+    interval: 10s
+    rules:
+      - uid: hotel-input-drift
+        title: Input drift detected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: hotel-postgres
+            model:
+              refId: A
+              editorMode: code
+              format: table
+              rawQuery: true
+              rawSql: >-
+                SELECT share_drifted * 100 AS drifted_percent
+                FROM hotel_drift_reports
+                WHERE created_at > now() - interval '5 minutes'
+                ORDER BY created_at DESC LIMIT 1
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource: {type: __expr__, uid: __expr__}
+              conditions:
+                - evaluator: {type: gt, params: [30]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        isPaused: false
+        labels:
+          severity: warning
+          component: data-drift
+        annotations:
+          summary: "{{ printf \"%.0f\" $$values.A.Value }}% of booking features have drifted"
+          description: >-
+            Evidently found that at least 30% of the 22 booking inputs in the latest
+            500 predictions differ from the held-out reference bookings. Check the
+            "Most drifted features" panel and consider retraining.
+          __dashboardUid__: hotel-monitoring
+          __panelId__: "9"
+
+      - uid: hotel-model-performance
+        title: Model ROC AUC below 0.72
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: hotel-postgres
+            model:
+              refId: A
+              editorMode: code
+              format: table
+              rawQuery: true
+              rawSql: >-
+                SELECT roc_auc
+                FROM hotel_performance_reports
+                WHERE created_at > now() - interval '5 minutes' AND roc_auc IS NOT NULL
+                ORDER BY created_at DESC LIMIT 1
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource: {type: __expr__, uid: __expr__}
+              conditions:
+                - evaluator: {type: lt, params: [0.72]}
+        noDataState: OK
+        execErrState: Error
+        for: 20s
+        isPaused: false
+        labels:
+          severity: critical
+          component: model-performance
+        annotations:
+          summary: "Live ROC AUC is {{ printf \"%.3f\" $$values.A.Value }} (offline test: 0.804)"
+          description: >-
+            Evidently's ROC AUC on predictions with known outcomes fell below 0.72.
+          __dashboardUid__: hotel-monitoring
+          __panelId__: "10"
+
+      - uid: hotel-api-errors
+        title: Prediction API error rate above 5%
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: hotel-prometheus
+            model:
+              refId: A
+              editorMode: code
+              instant: true
+              range: false
+              expr: >-
+                100 * sum(rate(http_errors_total{path="/predict"}[1m]))
+                / sum(rate(http_requests_total{path="/predict"}[1m]))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              datasource: {type: __expr__, uid: __expr__}
+              conditions:
+                - evaluator: {type: gt, params: [5]}
+        noDataState: OK
+        execErrState: Error
+        for: 30s
+        isPaused: false
+        labels:
+          severity: critical
+          component: api
+        annotations:
+          summary: "{{ printf \"%.1f\" $$values.A.Value }}% of prediction requests are failing"
+          description: Share of POST /predict responses with status 400 or above, from Prometheus.
+          __dashboardUid__: hotel-monitoring

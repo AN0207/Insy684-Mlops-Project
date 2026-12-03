@@ -11,7 +11,7 @@ A hotel employee enters a booking and sees its probability of cancellation. The 
 
 ## Team deliverables in integration order
 
-The hotel API accepts the shared booking, loads the registered model, stores predictions in PostgreSQL and exposes request metrics. The booking form, full-stack Compose file, traffic simulator and monitoring dashboard remain for integration.
+The hotel API accepts the shared booking, loads the registered model, stores predictions in PostgreSQL and exposes request metrics. The traffic simulator, Evidently monitor, Prometheus and Grafana dashboard join the full-stack Compose file; see the [monitoring guide](docs/monitoring.md).
 
 The hotel API reuses the earlier FastAPI service and metrics. [API code](model_api/app.py) · [Database code](model_api/storage.py) · [Run the API and check its saved prediction](docs/model-api.md)
 
@@ -20,7 +20,7 @@ The hotel API reuses the earlier FastAPI service and metrics. [API code](model_a
 | **Logan Jiang** · Training and CI/CD | The Prefect training flow, MLflow experiments and registered hotel model are ready. Give Dario the model version and sample booking. Add the frontend image to the existing GitHub Actions workflow once Antonin’s Dockerfile is ready. | Reload the model and score the sample. PR checks run lint and tests. After a merge to `main`, Actions publishes the project images to GitHub Container Registry. |
 | **Dario Guo** · Prediction API and database | Implemented on `feature/model-api`: `POST /predict` accepts the 22 booking fields, calls the registered hotel pyfunc and saves the result in `hotel_prediction_logs`. `/metrics` retains the existing metric names. [Request, response and database handoff](docs/model-api.md). | Send the sample booking to the API, get a cancellation probability back, and find that prediction in the database. Share the working request and response with Antonin and Asad. |
 | **Antonin Laferrière-Mailfait** · Web page and Docker Compose | On `feature/prediction-frontend`, build one editable booking form in its own container. It can start with the sample values. Call Dario’s API and show the probability as a percentage. Bring all services together in `docker-compose.yml`. | `docker compose up` starts the full project. Submit the sample in the browser to see **12.6%**. An invalid entry shows a helpful message. `docker compose down` stops the services. |
-| **Asad Nadeem** · Traffic and monitoring | On `feature/traffic-simulator`, write one script that sends unseen bookings to the API. Start with a typical batch, then change the mix to simulate drift. Use Evidently to measure input drift and model performance against known outcomes. Save both in PostgreSQL. Use Prometheus to collect API metrics. | One Grafana dashboard shows request rate, latency, errors, drift and model performance. Turn on drift and show an alert. Commit the dashboard as code and add two screenshots to this README, one during normal traffic and one showing the drift alert. |
+| **Asad Nadeem** · Traffic and monitoring | Implemented on `feature/traffic-simulator`: a simulator sends unseen held-out bookings to `POST /predict` in normal or drift mode and records each real outcome by `request_id`. Evidently measures input drift and model performance every 15 seconds and saves both in PostgreSQL. Prometheus scrapes the API metrics. Grafana provisions one dashboard and three alerts from code. [Monitoring guide](docs/monitoring.md). | `docker compose up` starts the simulator, Evidently monitor, Prometheus and Grafana with the rest of the stack. Open http://localhost:3000, then run `TRAFFIC_MODE=drift docker compose up -d traffic-simulator` and watch **Input drift detected** fire. The screenshots are under [Monitoring dashboard](#monitoring-dashboard). |
 
 **How the final demo will work.** Imagine a hotel employee checking one reservation. Logan supplies the trained model. The employee edits the reservation on Antonin’s page and clicks **Predict**. Dario’s API asks the model for a score, saves the result and sends it back. For our sample, the employee sees **12.6% chance of cancellation**. Asad then sends a batch of bookings, changes the mix, and shows when the dashboard raises an alert.
 
@@ -103,6 +103,18 @@ flowchart TD
     G["Grafana dashboard and alert"] -->|"Request rate, latency, errors"| M
     G -->|"Drift and performance"| P
 ```
+
+## Monitoring dashboard
+
+One Grafana dashboard at http://localhost:3000 shows request rate, latency and errors from Prometheus, plus Evidently drift and model performance from PostgreSQL. The dashboard, data sources and alert rules are code in [monitoring/grafana](monitoring/grafana). [How to run the demo and how drift is measured](docs/monitoring.md).
+
+**Normal traffic.** Unseen bookings from the held-out period: no features drift and ROC AUC stays near the offline 0.804.
+
+![Grafana dashboard during normal traffic](docs/images/grafana-normal.png)
+
+**Drift turned on.** `TRAFFIC_MODE=drift docker compose up -d traffic-simulator` switches to long-lead, higher-priced travel-agency bookings. Roughly half the features drift, the **Input drift detected** alert fires, and ROC AUC falls below 0.72.
+
+![Grafana dashboard showing the drift alert](docs/images/grafana-drift-alert.png)
 
 ## Final team check
 

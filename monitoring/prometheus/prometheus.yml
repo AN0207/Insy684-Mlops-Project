@@ -1,0 +1,12 @@
+# Prometheus scrapes the hotel API's existing metrics on the Compose network.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: hotel-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
+        labels:
+          service: hotel-model-api

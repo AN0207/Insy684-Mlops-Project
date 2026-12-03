@@ -1,0 +1,29 @@
+# Grafana reads API metrics from Prometheus and monitoring results from PostgreSQL.
+# The PostgreSQL credentials come from the same .env file as the rest of the stack.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: hotel-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 5s
+
+  - name: PostgreSQL
+    uid: hotel-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: $POSTGRES_USER
+    editable: false
+    jsonData:
+      database: $POSTGRES_DB
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+    secureJsonData:
+      password: $POSTGRES_PASSWORD
