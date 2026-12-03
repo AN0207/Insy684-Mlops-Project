@@ -1,0 +1,12 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {parseBooking,formatPrediction,apiError} from './booking.js';
+const sample=JSON.parse(readFileSync(new URL('../examples/booking.json',import.meta.url)));
+const values=Object.fromEntries(Object.entries(sample).map(([k,v])=>[k,v??'']));
+test('sample preserves all 22 fields and nullable values',()=>assert.deepEqual(parseBooking(values),sample));
+test('sample probability and API flag',()=>assert.deepEqual(formatPrediction({cancellation_probability:0.12636270,flag_for_follow_up:false}),{percentage:'12.6%',width:12.63627,flag:false}));
+test('rounding never changes API flag',()=>{assert.equal(formatPrediction({cancellation_probability:0.45001,flag_for_follow_up:true}).flag,true);assert.equal(formatPrediction({cancellation_probability:0.45,flag_for_follow_up:false}).flag,false);});
+test('invalid dates, counts and empty guests',()=>{for(const change of [{arrival_date_month:'February',arrival_date_day_of_month:30},{lead_time:-1},{adults:1.5},{adults:0,children:0,babies:0}])assert.throws(()=>parseBooking({...values,...change}));});
+test('API validation errors are readable',()=>assert.equal(apiError({detail:[{loc:['body','adults'],msg:'Required'}]},422),'adults: Required'));
+test('malformed response rejected',()=>assert.throws(()=>formatPrediction({cancellation_probability:2,flag_for_follow_up:false})));
