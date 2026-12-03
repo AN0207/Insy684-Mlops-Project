@@ -1,49 +1,42 @@
 # Hotel booking cancellation prediction · INSY 684
 
-A hotel employee enters a booking and sees its probability of cancellation. The decision rule flags bookings with a probability **above 45%** for follow-up. The model scores each booking using information available when it was made. We use the same held-out booking throughout integration: the model returns **0.12636270**, the page should show **12.6%**, and the follow-up flag should be **false**.
+A hotel employee enters a reservation and sees its estimated chance of cancellation. The model uses information available at booking time. An unrounded probability **above 45%** flags the reservation for follow-up.
 
 ## What is ready
 
-| Completed on `main` | Result | Evidence |
+The prediction demo runs on `main`. In the Linux integration test, the booking form’s `/predict` route returned **12.6%** for the sample reservation, with **no follow-up**. The same route rejected an invalid booking with HTTP 422. [Core stack test](https://github.com/LoganJiangCa/Insy684-Mlops-Project/actions/runs/47005238758/job/143908466147)
+
+| Completed on `main` | What works | Evidence |
 | --- | --- | --- |
-| Hotel training and model registry · Logan | Prefect trains the Extra Trees V2 and MLP V0 ensemble. MLflow tracks the runs and registers the fitted model. The reloaded model scores the sample booking at **12.6%**. Test ROC AUC is **0.8040** on 17,088 held-out bookings. | [Training flow](hotel_training_flow.py) · [Training notebook](notebooks/hotel_cancellation_prediction_MLflow.ipynb) · [Dataset](data/README.md) |
-| Training tests and image publishing · Logan | Eight unit tests cover validation and model behavior, including six hotel-specific tests. The Docker integration test trains and reloads the registered model. GitHub Actions has published the training and existing API images. | [Hotel tests](tests/test_hotel_training.py) · [Training CI](.github/workflows/ci.yml) · [API CI](.github/workflows/model-api.yml) · [Publishing workflow](.github/workflows/publish.yml) · [Training image](https://github.com/LoganJiangCa/Insy684-Mlops-Project/actions/runs/46577871537/job/142406051673) · [API image](https://github.com/LoganJiangCa/Insy684-Mlops-Project/actions/runs/46577871664/job/142405608887) |
+| Hotel training and model registry · Logan | Prefect trains the Extra Trees V2 and MLP V0 ensemble. MLflow records the runs and registers the fitted model. Test ROC AUC was **0.8040** on 17,088 held-out bookings. | [Flow](hotel_training_flow.py) · [Notebook](notebooks/hotel_cancellation_prediction_MLflow.ipynb) · [Dataset](data/README.md) |
+| Tests and image publishing · Logan | Eight unit tests cover validation and model behavior. A Docker test trains and reloads the registered model. GitHub Actions publishes the training and API images to GitHub Container Registry (GHCR). | [Unit tests](https://github.com/LoganJiangCa/Insy684-Mlops-Project/actions/runs/47005239119/job/143908466636) · [Training image](https://github.com/LoganJiangCa/Insy684-Mlops-Project/actions/runs/47005239119/job/143909857357) · [API image](https://github.com/LoganJiangCa/Insy684-Mlops-Project/actions/runs/47005238857/job/143909990641) |
+| Hotel prediction API · Dario | FastAPI accepts 22 booking fields, scores the reservation with the registered model and saves the prediction in PostgreSQL. `/metrics` exposes request counts, latency and errors. | [Merged PR #14](https://github.com/LoganJiangCa/Insy684-Mlops-Project/pull/14) · [API and database integration test](https://github.com/LoganJiangCa/Insy684-Mlops-Project/actions/runs/47005238857/job/143908466587) |
+| Booking form and core Docker Compose · Antonin | The editable form calls the API and displays the cancellation probability. Compose starts MLflow, training, PostgreSQL, the API and the frontend together. | [Merged PR #15](https://github.com/LoganJiangCa/Insy684-Mlops-Project/pull/15) · [Default Compose file](docker-compose.yml) |
 
 ## Team deliverables in integration order
 
-The hotel API accepts the shared booking, loads the registered model, stores predictions in PostgreSQL and exposes request metrics. The booking form, full-stack Compose file, traffic simulator and monitoring dashboard remain for integration.
-
-The hotel API reuses the earlier FastAPI service and metrics. [API code](model_api/app.py) · [Database code](model_api/storage.py) · [Run the API and check its saved prediction](docs/model-api.md)
-
-| Assigned to | Next task | How to show it works |
+| Owner | Remaining work | How to check it |
 | --- | --- | --- |
-| **Logan Jiang** · Training and CI/CD | The Prefect training flow, MLflow experiments and registered hotel model are ready. Give Dario the model version and sample booking. Add the frontend image to the existing GitHub Actions workflow once Antonin’s Dockerfile is ready. | Reload the model and score the sample. PR checks run lint and tests. After a merge to `main`, Actions publishes the project images to GitHub Container Registry. |
-| **Dario Guo** · Prediction API and database | Implemented on `feature/model-api`: `POST /predict` accepts the 22 booking fields, calls the registered hotel pyfunc and saves the result in `hotel_prediction_logs`. `/metrics` retains the existing metric names. [Request, response and database handoff](docs/model-api.md). | Send the sample booking to the API, get a cancellation probability back, and find that prediction in the database. Share the working request and response with Antonin and Asad. |
-| **Antonin Laferrière-Mailfait** · Web page and Docker Compose | On `feature/prediction-frontend`, build one editable booking form in its own container. It can start with the sample values. Call Dario’s API and show the probability as a percentage. Bring all services together in `docker-compose.yml`. | `docker compose up` starts the full project. Submit the sample in the browser to see **12.6%**. An invalid entry shows a helpful message. `docker compose down` stops the services. |
-| **Asad Nadeem** · Traffic and monitoring | On `feature/traffic-simulator`, write one script that sends unseen bookings to the API. Start with a typical batch, then change the mix to simulate drift. Use Evidently to measure input drift and model performance against known outcomes. Save both in PostgreSQL. Use Prometheus to collect API metrics. | One Grafana dashboard shows request rate, latency, errors, drift and model performance. Turn on drift and show an alert. Commit the dashboard as code and add two screenshots to this README, one during normal traffic and one showing the drift alert. |
+| **Asad Nadeem** · Traffic and monitoring | Send held-out bookings to `POST /predict`, first with a normal mix and then with drift. Use Evidently to measure input drift and model performance against known outcomes. Save the results in PostgreSQL and configure Prometheus to scrape `api:8000/metrics`. | One Grafana dashboard shows request rate, latency, errors, drift and model performance. Trigger one drift alert, commit the dashboard configuration and add two README screenshots (normal traffic and drift with the alert). |
+| **Antonin Laferrière-Mailfait and Asad** · Final Compose integration | Once Asad’s services are ready, add them to the existing default Compose file. | Start the prediction and monitoring services together with `docker compose up` and stop them with `docker compose down`. |
+| **Logan Jiang** · Frontend image publishing | Connect the existing frontend Dockerfile to the GHCR publishing workflow. The current frontend workflow builds and tests the image. | After a merge to `main`, verify the frontend publish job succeeds alongside the training and API publish jobs. |
 
-**How the final demo will work.** Imagine a hotel employee checking one reservation. Logan supplies the trained model. The employee edits the reservation on Antonin’s page and clicks **Predict**. Dario’s API asks the model for a score, saves the result and sends it back. For our sample, the employee sees **12.6% chance of cancellation**. Asad then sends a batch of bookings, changes the mix, and shows when the dashboard raises an alert.
-
-**Where to start.** Follow the [API instructions](docs/model-api.md) to run the registered model, send the sample and check its database row. Antonin and Asad can use the documented request/response, `hotel_prediction_logs` table and unchanged metrics to connect their parts.
+**Monitoring handoff.** Dario’s API is ready for Asad to use. Match each held-out booking’s known outcome to its saved prediction using the returned `request_id` and the `true_label` column in `hotel_prediction_logs`. [Database and metrics guide](docs/model-api.md#database-and-metrics-for-asad)
 
 ## Run the hotel model today
 
-From the repository root with Docker running:
+1. Start Docker and open the repository root on `main`. For a first run, copy `.env.example` to `.env`. Set `POSTGRES_PASSWORD` and put the same password in `DATABASE_URL`. If you already have a local `.env`, use its existing database credentials. Default Compose picks up the model version from training automatically.
+2. Run `docker compose up -d --build`. The first start trains and registers the model. To see progress, run `docker compose logs -f training`. Training should exit with code 0. `Ctrl+C` leaves the log viewer.
+3. Open the [booking form](http://localhost:8080) and click **Predict cancellation**. The sample gives **12.6%** with the Linux reference model. Change a booking field and submit again to get a new prediction. The API saves each successful prediction in PostgreSQL. [API and database instructions](docs/model-api.md)
+4. Open [MLflow](http://localhost:5000) to compare the runs in **Experiments → Hotel-Cancellation-Prediction** or inspect **Models → hotel-cancellation**. When finished, run `docker compose down`. The named volumes retain the registry and prediction records.
 
-```sh
-docker compose -f compose.training.yml up -d --build
-docker compose -f compose.training.yml logs -f training
-```
+To run training alone, use `docker compose -f compose.training.yml up -d --build` and stop it with `docker compose -f compose.training.yml down`. To run the training unit tests locally, install the model dependencies with `python -m pip install -r requirements-model.txt`, then run `python -m unittest discover -s tests -v`.
 
-1. Wait for `Verified registered model: models:/hotel-cancellation/<version>`. Keep the **version printed on your machine**. Look for `Sample probability: 0.12636270 | Test ROC AUC: 0.8040`. [Verified Docker run](https://github.com/LoganJiangCa/Insy684-Mlops-Project/actions/runs/46576365666/job/142399729879)
-2. Open [local MLflow](http://127.0.0.1:5000). In **Experiments → Hotel-Cancellation-Prediction**, expand **prefect-extra-trees-mlp** to compare **extra-trees-v2** and **mlp-v0**. In **Models → hotel-cancellation**, open the printed version. If port 5000 is occupied, set `$env:HOTEL_MLFLOW_PORT = "5001"` in PowerShell before starting Compose and visit port 5001.
-3. Keep MLflow running while testing the API. When finished, run `docker compose -f compose.training.yml down`. The named volume preserves the registry and artifacts.
-
-To run unit tests locally, install `python -m pip install -r requirements-model.txt`, then run `python -m unittest discover -s tests -v`. To see CI in GitHub, open **Actions → CI → select a run → Unit tests** or **training-integration**. For the API and database test, choose **Actions → Model API → select a run → container-integration**. On a successful `main` publish job, GHCR image names end in `/training` and `/model-api` under `ghcr.io/loganjiangca/insy684-mlops-project`, tagged with `latest` and the commit SHA.
+**Find the checks on GitHub.** Open **Actions**, select a workflow, then a run and its job. Choose **CI → Unit tests** for training checks, **Model API → container-integration** for the API and database, or **Prediction frontend → stack** for the full prediction path. The successful `main` publish jobs push `/training` and `/model-api` to `ghcr.io/loganjiangca/insy684-mlops-project` with the commit SHA and `latest` tags.
 
 ## Shared booking for the API, form and simulator
 
-Use this JSON as the request body for `POST /predict`; the same request is saved in [examples/booking.json](examples/booking.json). Keep `agent` and `company` present when null.
+Use this JSON as the request body for `POST /predict`. The form and integration test use the same [sample booking](examples/booking.json). Keep `agent` and `company` present when null.
 
 ```json
 {
@@ -58,9 +51,9 @@ Use this JSON as the request body for `POST /predict`; the same request is saved
 }
 ```
 
-**Hotel response.** Return the numeric `cancellation_probability` and Boolean `flag_for_follow_up` to the form. The existing `request_id` can help Asad match a prediction with its known outcome. The API can also include `model_version` for reference. For this booking, expect a probability close to **0.12636270** and `false`. The API applies `probability > 0.45` before rounding. The frontend formats the probability as a percentage.
+**Hotel response.** The API returns `request_id`, `model_name`, `model_version`, `cancellation_probability` and `flag_for_follow_up`. For this booking, the Linux reference probability is **0.12636270** and the flag is `false`. The frontend displays the probability as a percentage rounded to one decimal place.
 
-**Using Logan's model in the API.** On the shared Compose network, set `MLFLOW_TRACKING_URI=http://mlflow:5000`, `MODEL_NAME=hotel-cancellation` and `MODEL_VERSION` to the printed version in that registry. From the host, use `http://127.0.0.1:5000` or the configured host port instead. Load the pyfunc once at API startup. For each request, pass its 22 named fields as one row. The fitted model handles feature engineering and both classifiers.
+**Model loading.** The default Compose stack passes the exact registered version from training to the API. The API loads the MLflow pyfunc once at startup and sends each booking to it as one row. The model handles feature engineering and both classifiers. The example below shows the prediction call. [API implementation](model_api/app.py)
 
 ```python
 import os
@@ -79,7 +72,7 @@ probability = float(model.predict(frame)[0])
 
 ## Architecture for the final local demo
 
-The diagrams describe the intended full stack. The status table above shows which connections can already be run from this repository.
+**Available on `main`.** The booking form calls the API, which loads the registered model and saves each prediction in PostgreSQL.
 
 ```mermaid
 flowchart TD
@@ -91,6 +84,8 @@ flowchart TD
     A -->|"Probability and follow-up flag"| F
     A -->|"Save booking and prediction"| P["PostgreSQL"]
 ```
+
+**Planned monitoring.** The API already exposes `/metrics` and saves predictions. The simulator, metrics collection, dashboard and alert below are the remaining integration work.
 
 ```mermaid
 flowchart TD
@@ -108,6 +103,6 @@ flowchart TD
 
 Use one public GitHub repository. For each change, open a feature PR with what changed and how it was tested. Each member authors a PR and reviews another member's PR with a substantive comment. Wait for approval and green checks, then merge with a merge commit or rebase. Keep local credentials in an ignored `.env` and CI credentials in GitHub Actions secrets.
 
-For the final demo, start the default stack, score the shared booking in the browser, find its prediction in PostgreSQL, run normal traffic, then enable drift and show the Grafana alert. Add the two screenshots and verified commands here when the services are merged.
+To demonstrate the core stack, submit the sample in the browser and find its request ID in PostgreSQL. Once monitoring is merged, run normal traffic, switch on drift, and capture the Grafana dashboard before and after the alert. Add both screenshots and the commands used here.
 
 [Original INSY 674 modeling project](https://github.com/LoganJiangCa/Hotel-Cancellation-Prediction)
