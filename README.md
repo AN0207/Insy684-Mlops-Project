@@ -108,7 +108,7 @@ flowchart TD
 
 One Grafana dashboard at http://localhost:3000 shows request rate, latency and errors from Prometheus, plus Evidently drift and model performance from PostgreSQL. The dashboard, data sources and alert rules are code in [monitoring/grafana](monitoring/grafana). [How to run the demo and how drift is measured](docs/monitoring.md).
 
-**Normal traffic.** Unseen bookings from the held-out period: no features drift and ROC AUC stays near the offline 0.804.
+**Normal traffic.** Unseen bookings from the held-out period: only 0–5% of features drift, the data stays **STABLE** and ROC AUC stays around 0.82, close to the offline 0.804.
 
 ![Grafana dashboard during normal traffic](docs/images/grafana-normal.png)
 
